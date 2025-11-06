@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "kdf": "argon2id",
+  "kdf_params": {
+    "m_cost": 19456,
+    "t_cost": 2,
+    "p_cost": 1
+  },
+  "salt_b64": "MZ5yp3m4oY2bjP5gC3dlvQ==",
+  "nonce_b64": "oGOR7J+AKogGy4dG",
+  "ciphertext_b64": "TgAJRan5C0l3fWdMtQc3OuWOovZcpdQUd9Ild4i7A7zlnlZ+p6sA8fkhRqiR13ZcmjhpxhjmrRSm9fV+b9VSL6bEciuqOqyPc4uwBLSi+dWQ72wWD9oHkPSxu4PkE4ewjkgGDYHJHg4qv/nErzpV0LLlYApTBocUitZDt7z7JyXnOANJOzFJoTRJq3bOy5IpFexyiLcr8xa8+VCIXikNPErppP8YMz9+Ixe8zk/Xg7bdIztA3DwYNedhIrlcy7+FCA=="
+}
