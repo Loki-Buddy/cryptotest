@@ -6,15 +6,17 @@ use chacha20poly1305::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf, time::Instant};
+use std::{path::PathBuf, time::Instant};
 use zeroize::Zeroize;
 
 // ====== Modelle ======
 #[derive(Serialize, Deserialize, Debug, Clone)]
-struct Entry {
-    title: String,
-    username: String,
-    password: String, // Demo-Zweck! In real life nicht im Klartext halten
+struct B4puser {
+    user_name: String,
+    user_email: String,
+    master_password: String,
+    salt: String,
+    nonce: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -32,6 +34,22 @@ struct KdfParams {
     m_cost: u32,
     t_cost: u32,
     p_cost: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct Account {
+    service: String,
+    service_email: String,
+    service_username: Option<String>,
+    encrypted_password: String,
+    salt: String,
+    nonce: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+struct ApiResponse {
+    success: bool,
+    message: String,
 }
 
 const NONCE_LEN: usize = 12;
@@ -166,47 +184,89 @@ fn vault_path() -> PathBuf {
     std::env::current_dir().unwrap().join("vault.json")
 }
 
-fn main() {
-    // Demo-Daten
-    let entries = vec![
-        Entry {
-            title: "GitHub".into(),
-            username: "max".into(),
-            password: "s3cr3t!".into(),
-        },
-        Entry {
-            title: "Mail".into(),
-            username: "max@example.com".into(),
-            password: "H0rsT#2025".into(),
-        },
-    ];
+use reqwest::Client;
+use std::error::Error;
 
-    let entries_json = serde_json::to_string_pretty(&entries).unwrap();
-    println!("[MAIN] Entries JSON length: {} bytes", entries_json.len());
+async fn save_encrypted_account(
+    client: &Client,
+    account: &B4puser,
+    encrypted_data: &[u8],
+    salt: &[u8],
+    nonce: &[u8],
+) -> Result<ApiResponse, Box<dyn Error>> {
+    let request = Account {
+        service: account.title.clone(),
+        service_email: account.username.clone(),
+        service_username: Some(account.username.clone()),
+        encrypted_password: general_purpose::STANDARD.encode(encrypted_data),
+        salt: general_purpose::STANDARD.encode(salt),
+        nonce: general_purpose::STANDARD.encode(nonce),
+    };
 
-    // Master-Passwort (Demo):
-    let master = SecretString::new("correct horse battery staple".to_string().into());
+    let response = client
+        .post("http://localhost:3000/api/accounts")
+        .json(&request)
+        .send()
+        .await?
+        .json::<ApiResponse>()
+        .await?;
 
-    // Verschlüsseln & schreiben
-    let vault_json = encrypt_vault(master.clone(), &entries_json);
-    let path = vault_path();
-    fs::write(&path, &vault_json).expect("write vault.json");
-    println!(
-        "[MAIN] vault.json geschrieben: {} bytes -> {}",
-        vault_json.len(),
-        path.display()
-    );
+    Ok(response)
+}
 
-    // Lesen & entschlüsseln
-    let loaded = fs::read_to_string(&path).expect("read vault.json");
-    let decrypted = decrypt_vault(master, &loaded);
-    println!("[MAIN] Entschlüsselt: {} bytes", decrypted.len());
+async fn encrypt_and_save_B4puser(
+    client: &Client,
+    master_password: &SecretString,
+    B4puser: &B4puser,
+) -> Result<(), Box<dyn Error>> {
+    let params = KdfParams {
+        m_cost: 19456,
+        t_cost: 2,
+        p_cost: 1,
+    };
 
-    let back: Vec<Entry> = serde_json::from_str(&decrypted).expect("entries parse");
-    println!("[MAIN] Wiederhergestellte Einträge: {}", back.len());
-    for (i, e) in back.iter().enumerate() {
-        println!(" {}. {} — {} / {}", i + 1, e.title, e.username, e.password);
+    // Salt & Nonce generieren
+    let mut salt = vec![0u8; SALT_LEN];
+    getrandom::getrandom(&mut salt)?;
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::getrandom(&mut nonce)?;
+
+    // Key ableiten und Passwort verschlüsseln
+    let key = derive_key_from_password(master_password, &salt, &params);
+    let cipher = ChaCha20Poly1305::new(&key);
+    let ciphertext = cipher
+        .encrypt((&nonce).into(), B4puser.password.as_bytes())
+        .expect("AEAD encrypt failed");
+
+    // An API senden
+    let response = save_encrypted_account(client, B4puser, &ciphertext, &salt, &nonce).await?;
+    
+    if !response.success {
+        return Err(format!("API Error: {}", response.message).into());
     }
 
-    println!("[DONE] Demo erfolgreich beendet.");
+    println!("Eintrag erfolgreich verschlüsselt und gespeichert: {}", B4puser.title);
+    Ok(())
 }
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let client = Client::new();
+    
+    // Demo-Eintrag
+    let B4puser = B4puser {
+        title: "GitHub".into(),
+        username: "max@example.com".into(),
+        password: "s3cr3t!".into(),
+    };
+
+    let master_password = SecretString::new("correct horse battery staple".to_string());
+
+    // Verschlüsseln und an API senden
+    encrypt_and_save_B4puser(&client, &master_password, &B4puser).await?;
+
+    println!("Demo erfolgreich beendet.");
+    Ok(())
+}
+
+
